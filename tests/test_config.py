@@ -98,7 +98,7 @@ def test_invalid_backend_and_timeout_are_normalized():
 
 def test_default_models_and_overrides():
     defaults = Settings.from_env(env={"JARVIS_HUD_ENV_FILE": "/nonexistent"})
-    assert defaults.gemini_model == "gemini-flash-latest"
+    assert defaults.gemini_model == "gemini-3-flash-preview"
     assert defaults.openrouter_model == "openrouter/free"
 
     custom = Settings.from_env(

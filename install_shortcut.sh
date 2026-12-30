@@ -234,7 +234,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
 # JARVIS_BACKEND=auto
 #
 # Optional overrides
-# GEMINI_MODEL=gemini-flash-latest
+# GEMINI_MODEL=gemini-3-flash-preview
 # OPENROUTER_MODEL=openrouter/free
 # JARVIS_TIMEOUT=30
 EOF

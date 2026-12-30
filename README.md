@@ -116,7 +116,7 @@ OPENROUTER_API_KEY=your_openrouter_key_here
 JARVIS_BACKEND=auto
 ```
 
-- **Gemini:** free key at <https://aistudio.google.com/apikey> — default model `gemini-flash-latest`.
+- **Gemini:** free key at <https://aistudio.google.com/apikey> — default model `gemini-3-flash-preview`.
 - **OpenRouter:** free key at <https://openrouter.ai/keys> — default model `openrouter/free`.
 
 Restart JarvisHUD after editing the file. The footer shows the active configuration, and every plan carries a badge (`GEMINI`, `OPENROUTER`, or `OFFLINE`).
@@ -130,7 +130,7 @@ Restart JarvisHUD after editing the file. The footer shows the active configurat
 | `openrouter` | Try OpenRouter only; fall back offline if its key is missing or the request fails. |
 | `offline` | Never make LLM calls. |
 
-When a fallback happens, an amber notice explains why (for example, `Gemini unavailable (rate limit or free quota reached) — used offline parser.`). API keys are redacted from error messages and excluded from `repr()`.
+When a fallback happens, an amber notice explains why (for example, `Gemini model gemini-3-flash-preview unavailable (service temporarily unavailable: …) — used gemini-flash-lite-latest instead.`). API keys are redacted from error messages and excluded from `repr()`.
 
 ## Using JarvisHUD
 
@@ -230,7 +230,7 @@ Settings are read from `~/.config/jarvis-hud/.env`, then overridden by process e
 | `JARVIS_BACKEND` | `auto` | `auto`, `gemini`, `openrouter`, or `offline`. |
 | `GEMINI_API_KEY` | — | Google Gemini API key. |
 | `OPENROUTER_API_KEY` | — | OpenRouter API key. |
-| `GEMINI_MODEL` | `gemini-flash-latest` | Gemini model name. |
+| `GEMINI_MODEL` | `gemini-3-flash-preview` | Preferred Gemini model. If it is removed, overloaded, or rate-limited, JarvisHUD automatically tries `gemini-flash-lite-latest`, `gemini-3.6-flash`, and `gemini-flash-latest` before falling back. |
 | `OPENROUTER_MODEL` | `openrouter/free` | OpenRouter model slug. |
 | `JARVIS_TIMEOUT` | `30` | LLM request timeout in seconds (clamped to 5–120). |
 | `JARVIS_HUD_ENV_FILE` | `~/.config/jarvis-hud/.env` | Alternate config file path. |
@@ -288,7 +288,7 @@ Playing a YouTube query still needs internet access at execution time to resolve
                                      └─────────────────────┘
 ```
 
-- **Planner** (`jarvis_hud/planner.py`) builds a strict system prompt, calls the selected backend, extracts JSON robustly, and validates every action. If an LLM returns no actions for something the offline parser understands, the offline actions are used as an enrichment.
+- **Planner** (`jarvis_hud/planner.py`) builds a strict system prompt, calls the selected backend, extracts JSON robustly, and validates every action. If the preferred Gemini model is unavailable, overloaded, rate-limited, or removed, the planner tries a short fallback model chain before giving up on Gemini. If an LLM returns no actions for something the offline parser understands, the offline actions are used as an enrichment.
 - **UI** (`jarvis_hud/ui.py`) runs planning and execution on daemon worker threads and delivers results back through Qt signals. The window resizes around its content while staying centered.
 - **YouTube resolver** (`jarvis_hud/youtube.py`) reads the first `videoRenderer` from YouTube's search page data, with a regex fallback, then opens the watch URL.
 - **Single instance** (`jarvis_hud/app.py`) uses a per-user `QLocalServer`; a second launch asks the running HUD to present itself.
@@ -325,7 +325,7 @@ The test suite covers configuration, URL/path validation, command risk rules, th
 .venv/bin/python -m pytest
 ```
 
-The suite sets `QT_QPA_PLATFORM=offscreen` automatically in `tests/conftest.py`, so it does not open windows, browsers, or terminals. At the time of writing: **296 tests passing**.
+The suite sets `QT_QPA_PLATFORM=offscreen` automatically in `tests/conftest.py`, so it does not open windows, browsers, or terminals. At the time of writing: **299 tests passing**.
 
 ## Project structure
 
@@ -344,7 +344,7 @@ linux-jarvis-hud/
 │   ├── theme.py             # fonts and Qt stylesheet
 │   ├── ui.py                # frameless HUD window, workers, confirmation panel
 │   └── assets/jarvis.svg    # app icon / HUD logo
-├── tests/                   # 296 unit, integration, and headless UI tests
+├── tests/                   # 299 unit, integration, and headless UI tests
 ├── docs/                    # screenshots
 ├── install_shortcut.sh      # installer / uninstaller
 ├── requirements.txt         # runtime dependencies

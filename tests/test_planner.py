@@ -93,7 +93,7 @@ def test_gemini_success_and_request_shape():
     assert not result.needs_confirmation
 
     call = session.calls[0]
-    assert "models/gemini-flash-latest:generateContent" in call["url"]
+    assert "models/gemini-3-flash-preview:generateContent" in call["url"]
     assert "key=" not in call["url"]
     assert call["headers"]["x-goog-api-key"] == "gem-secret"
     assert call["json"]["contents"][0]["parts"][0]["text"] == "open firefox"
@@ -159,9 +159,10 @@ def test_openrouter_retries_without_response_format_on_400():
 def test_gemini_429_falls_back_to_offline_with_notice():
     response = FakeResponse(
         429,
-        {"error": {"message": "Quota exceeded for model gemini-flash-latest"}},
+        {"error": {"message": "Quota exceeded for model gemini-3-flash-preview"}},
     )
-    session = FakeSession([response])
+    # 429 is retried on each fallback model before giving up on Gemini.
+    session = FakeSession([response, response, response, response])
     settings = Settings(backend="auto", gemini_api_key="gem-secret")
     result = Planner(settings, session=session).plan("open firefox")
 
@@ -173,6 +174,60 @@ def test_gemini_429_falls_back_to_offline_with_notice():
     assert "rate limit or free quota reached" in result.notice
     assert "offline parser" in result.notice
     assert "gem-secret" not in result.notice
+    urls = [call["url"] for call in session.calls]
+    assert len(urls) == 4
+    assert "gemini-3-flash-preview" in urls[0]
+    assert "gemini-flash-lite-latest" in urls[1]
+    assert "gemini-3.6-flash" in urls[2]
+    assert "gemini-flash-latest" in urls[3]
+
+
+def test_gemini_overloaded_model_falls_back_to_next_model():
+    plan = {
+        "message": "Opening Firefox.",
+        "actions": [{"action": "open_app", "app": "firefox"}],
+    }
+    session = FakeSession(
+        [
+            FakeResponse(503, {"error": {"message": "This model is currently experiencing high demand."}}),
+            gemini_response(plan),
+        ]
+    )
+    settings = Settings(backend="gemini", gemini_api_key="gem-secret")
+    result = Planner(settings, session=session).plan("open firefox")
+
+    assert result.backend == "gemini"
+    assert result.backend_label == "GEMINI"
+    assert result.message == "Opening Firefox."
+    assert [a.kind for a in result.actions] == ["open_app"]
+    assert "Gemini model gemini-3-flash-preview unavailable" in result.notice
+    assert "used gemini-flash-lite-latest instead" in result.notice
+    assert "gem-secret" not in result.notice
+    assert len(session.calls) == 2
+    assert "gemini-3-flash-preview" in session.calls[0]["url"]
+    assert "gemini-flash-lite-latest" in session.calls[1]["url"]
+
+
+def test_gemini_auth_error_does_not_try_fallback_models():
+    session = FakeSession(
+        [FakeResponse(401, {"error": {"message": "API key not valid"}})]
+    )
+    settings = Settings(backend="gemini", gemini_api_key="bad-key")
+    result = Planner(settings, session=session).plan("open firefox")
+
+    assert result.backend == "offline"
+    assert result.actions[0].params["app"] == "firefox"
+    assert "invalid API key or access denied" in result.notice
+    assert len(session.calls) == 1
+
+
+def test_gemini_fallback_models_skip_configured_model():
+    settings = Settings(backend="gemini", gemini_api_key="k", gemini_model="gemini-3.6-flash")
+    assert Planner(settings, session=FakeSession([]))._gemini_models() == [
+        "gemini-3.6-flash",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+    ]
 
 
 def test_invalid_json_falls_back_to_offline():
@@ -214,9 +269,13 @@ def test_network_error_falls_back_to_offline():
 
 def test_gemini_failure_then_openrouter_success():
     plan = {"message": "Opening.", "actions": [{"action": "open_url", "url": "https://github.com"}]}
+    overloaded = FakeResponse(503, {"error": {"message": "overloaded"}})
     session = FakeSession(
         [
-            FakeResponse(503, {"error": {"message": "overloaded"}}),
+            overloaded,
+            overloaded,
+            overloaded,
+            overloaded,
             openrouter_response(plan),
         ]
     )
@@ -228,9 +287,13 @@ def test_gemini_failure_then_openrouter_success():
 
 
 def test_all_backends_fail_then_offline():
+    boom = FakeResponse(500, {"error": {"message": "boom"}})
     session = FakeSession(
         [
-            FakeResponse(500, {"error": {"message": "boom"}}),
+            boom,
+            boom,
+            boom,
+            boom,
             FakeResponse(401, {"error": {"message": "bad key"}}),
         ]
     )
@@ -290,7 +353,8 @@ def test_unknown_prompt_without_llm_returns_help_message():
 
 
 def test_unknown_prompt_after_llm_failure_mentions_failure():
-    session = FakeSession([FakeResponse(503, {"error": {"message": "down"}})])
+    down = FakeResponse(503, {"error": {"message": "down"}})
+    session = FakeSession([down, down, down, down])
     settings = Settings(backend="gemini", gemini_api_key="k")
     result = Planner(settings, session=session).plan("tell me a joke")
     assert result.actions == []

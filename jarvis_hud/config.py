@@ -13,7 +13,7 @@ CONFIG_DIR = Path("~/.config/jarvis-hud").expanduser()
 DEFAULT_ENV_FILE = CONFIG_DIR / ".env"
 
 VALID_BACKENDS = ("auto", "gemini", "openrouter", "offline")
-DEFAULT_GEMINI_MODEL = "gemini-flash-latest"
+DEFAULT_GEMINI_MODEL = "gemini-3-flash-preview"
 DEFAULT_OPENROUTER_MODEL = "openrouter/free"
 DEFAULT_TIMEOUT = 30.0
 

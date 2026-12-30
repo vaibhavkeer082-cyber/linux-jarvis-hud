@@ -31,6 +31,16 @@ GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{mode
 OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 OPENROUTER_REFERER = "https://github.com/vaibhavkeer082-cyber/linux-jarvis-hud"
 
+# If the configured Gemini model is unavailable, overloaded, rate-limited, or
+# removed, try these aliases/models before giving up and falling back offline.
+# The first working model wins; the HUD shows an amber notice when a fallback
+# was used.
+GEMINI_FALLBACK_MODELS = (
+    "gemini-flash-lite-latest",
+    "gemini-3.6-flash",
+    "gemini-flash-latest",
+)
+
 
 def _backend_display_name(backend: str) -> str:
     return {"gemini": "Gemini", "openrouter": "OpenRouter", "offline": "Offline"}.get(
@@ -103,6 +113,14 @@ class Plan:
 
 class BackendError(RuntimeError):
     """A user-presentable LLM backend failure."""
+
+
+class GeminiModelError(BackendError):
+    """A Gemini error for one model that may be retried with another model."""
+
+    def __init__(self, message: str, *, fallback_ok: bool = False) -> None:
+        super().__init__(message)
+        self.fallback_ok = fallback_ok
 
 
 def extract_json(text: str) -> Any:
@@ -200,9 +218,10 @@ class Planner:
 
         for index, backend in enumerate(order):
             label = _backend_display_name(backend)
+            backend_notice = ""
             try:
                 if backend == "gemini":
-                    payload = self._call_gemini(prompt)
+                    payload, backend_notice = self._call_gemini(prompt)
                 else:
                     payload = self._call_openrouter(prompt)
                 message, actions = parse_plan_payload(payload)
@@ -222,12 +241,19 @@ class Planner:
             if not message:
                 message = "Done." if actions else "How can I help?"
 
-            notice = ""
+            notice_parts: list[str] = []
+            if backend_notice:
+                notice_parts.append(backend_notice)
             if failures:
-                notice = "; ".join(failures) + f" — used {label} instead."
+                notice_parts.append("; ".join(failures) + f" — used {label} instead.")
             elif index > 0:
-                notice = f"Using {label} (earlier backend was not configured)."
-            return Plan(message=message, actions=actions, backend=backend, notice=notice)
+                notice_parts.append(f"Using {label} (earlier backend was not configured).")
+            return Plan(
+                message=message,
+                actions=actions,
+                backend=backend,
+                notice=" ".join(notice_parts),
+            )
 
         offline = offline_plan(prompt)
         if offline is not None:
@@ -240,11 +266,50 @@ class Planner:
 
     # -- Gemini -------------------------------------------------------------
 
-    def _call_gemini(self, prompt: str) -> Any:
+    def _gemini_models(self) -> list[str]:
+        models = [self.settings.gemini_model]
+        for candidate in GEMINI_FALLBACK_MODELS:
+            if candidate not in models:
+                models.append(candidate)
+        return models
+
+    def _call_gemini(self, prompt: str) -> tuple[Any, str]:
+        """Call Gemini, trying fallback models when a model is unavailable.
+
+        Returns ``(payload, notice)``; ``notice`` is non-empty only when a
+        fallback model answered because the configured one failed.
+        """
+
         key = self.settings.gemini_api_key
         if not key:
             raise BackendError("API key is missing")
-        url = GEMINI_ENDPOINT.format(model=quote(self.settings.gemini_model, safe=""))
+
+        failures: list[tuple[str, str]] = []
+        for index, model in enumerate(self._gemini_models()):
+            try:
+                payload = self._gemini_request(model, prompt, key)
+            except GeminiModelError as exc:
+                failures.append((model, str(exc)))
+                if not exc.fallback_ok:
+                    raise
+                continue
+
+            if index == 0:
+                return payload, ""
+            primary, reason = failures[0]
+            return (
+                payload,
+                f"Gemini model {primary} unavailable ({reason}) — used {model} instead.",
+            )
+
+        first_model, first_reason = failures[0]
+        tried = ", ".join(model for model, _ in failures[1:])
+        if tried:
+            raise BackendError(f"{first_reason} (also tried {tried})")
+        raise BackendError(first_reason)
+
+    def _gemini_request(self, model: str, prompt: str, key: str) -> Any:
+        url = GEMINI_ENDPOINT.format(model=quote(model, safe=""))
         body = {
             "system_instruction": {"parts": [{"text": self._system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": prompt}]}],
@@ -260,7 +325,13 @@ class Planner:
             payload=body,
         )
         if response.status_code >= 400:
-            raise BackendError(self._http_error(response, key))
+            status = response.status_code
+            raise GeminiModelError(
+                self._http_error(response, key),
+                # Another model may succeed when this one is removed,
+                # rate-limited, overloaded, or having a service problem.
+                fallback_ok=status in (404, 429) or status >= 500,
+            )
 
         data = self._json(response)
         candidates = data.get("candidates") if isinstance(data, dict) else None
